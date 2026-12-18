@@ -1,0 +1,6 @@
+name: test-fix
+steps:
+  - name: run unit tests
+    run: pnpm -r test
+  - name: build
+    run: pnpm -r build

@@ -1,0 +1,39 @@
+:root {
+  color-scheme: dark;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #0d1117;
+  color: #e6edf3;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.app { max-width: 1280px; margin: 0 auto; padding: 24px; }
+header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
+h1 { margin: 0; font-size: 28px; }
+.subtitle { margin: 4px 0 0; color: #8b949e; }
+.stats { display: flex; gap: 12px; }
+.stat { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 10px 16px; }
+.stat span { display: block; font-size: 12px; color: #8b949e; }
+.stat strong { font-size: 20px; }
+.new-task { display: flex; gap: 8px; margin: 20px 0; }
+input, select, textarea, button { font: inherit; }
+input, select, textarea { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 8px; padding: 8px 10px; }
+input { flex: 1; }
+button { background: #238636; color: #fff; border: 0; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+button.danger { background: #da3633; }
+.board { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.column { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 12px; min-height: 220px; }
+.column h2 { font-size: 14px; margin: 0 0 10px; display: flex; justify-content: space-between; color: #8b949e; }
+.card { background: #0d1117; border: 1px solid #30363d; border-radius: 10px; padding: 10px; margin-bottom: 8px; cursor: pointer; }
+.card:hover { border-color: #58a6ff; }
+.card h3 { font-size: 14px; margin: 0 0 6px; }
+.meta { display: flex; gap: 8px; font-size: 12px; color: #8b949e; margin-bottom: 8px; }
+.actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.actions button { padding: 4px 8px; font-size: 12px; }
+.panels { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.panel { background: #161b22; border: 1px solid #30363d; border-radius: 12px; padding: 14px; }
+.panel h2 { font-size: 14px; margin: 0 0 10px; }
+.handoff ul { margin: 4px 0 10px; padding-left: 18px; }
+.muted { color: #8b949e; font-size: 13px; }
+.error { background: #490202; border: 1px solid #da3633; padding: 10px 12px; border-radius: 8px; margin: 12px 0; }
+@media (max-width: 900px) { .board { grid-template-columns: 1fr 1fr; } .panels { grid-template-columns: 1fr; } }

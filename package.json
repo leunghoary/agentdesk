@@ -1,0 +1,17 @@
+{
+  "name": "agentdesk",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Multi-agent coding workspace: task board, handoffs, review queue, cost tracking and YAML workflows for coding-agent CLIs.",
+  "scripts": {
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "dev:server": "pnpm --filter @agentdesk/server dev",
+    "dev:web": "pnpm --filter @agentdesk/web dev",
+    "start": "node packages/cli/dist/index.js start"
+  },
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
