@@ -94,3 +94,50 @@ export interface WorkflowRun {
   startedAt: string;
   endedAt: string | null;
 }
+
+export interface Member {
+  id: string;
+  name: string;
+  role: "admin" | "member";
+  token: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  actor: string;
+  action: string;
+  target: string | null;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface Budget {
+  /** "*" means the global budget. */
+  repo: string;
+  monthlyUsd: number;
+  updatedAt: string;
+}
+
+export interface PullRequestRecord {
+  id: string;
+  taskId: string;
+  branch: string;
+  url: string;
+  createdAt: string;
+}
+
+export interface UsageBucket {
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface UsageReport {
+  since: string;
+  total: UsageBucket;
+  byDay: Array<UsageBucket & { day: string }>;
+  byRepo: Array<UsageBucket & { repo: string }>;
+  byModel: Array<UsageBucket & { model: string }>;
+}

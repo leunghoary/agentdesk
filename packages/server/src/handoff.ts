@@ -1,10 +1,31 @@
 import type { HandoffSummary, Session, Task } from "./types.js";
 
+const NOISE_PATTERNS: RegExp[] = [
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/, // timestamped CLI logs
+  /^\(\w+:\d+\)/, // node warnings such as "(node:123) ExperimentalWarning"
+  /ExperimentalWarning|--trace-warnings/,
+  /^Reading additional input from stdin/i,
+  /^tokens used$/i
+];
+
+/** Drops CLI log noise (warnings, timestamps, token counters) before templating a handoff. */
+export function cleanOutputLines(output: string): string[] {
+  const raw = output.split(/\r?\n/).map((line) => line.trim());
+  const kept: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const line = raw[i];
+    if (!line) continue;
+    if (NOISE_PATTERNS.some((pattern) => pattern.test(line))) continue;
+    if (raw[i - 1] !== undefined && /^tokens used$/i.test(raw[i - 1].trim()) && /^\d[\d,]*$/.test(line)) {
+      continue; // the number right after "tokens used"
+    }
+    kept.push(line);
+  }
+  return kept;
+}
+
 export function buildTemplateSummary(task: Task, session: Session): HandoffSummary {
-  const lines = (session.output ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const lines = cleanOutputLines(session.output ?? "");
   const done = lines.slice(-5);
   return {
     goal: task.description?.trim() || task.title,

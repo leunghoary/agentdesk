@@ -1,14 +1,19 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type {
+  AuditEntry,
+  Budget,
   Handoff,
   HandoffSummary,
+  Member,
+  PullRequestRecord,
   Review,
   ReviewStatus,
   Session,
   Task,
   TaskStatus,
   UsageRecord,
+  UsageReport,
   Workflow,
   WorkflowRun,
   WorkflowStepResult
@@ -78,6 +83,34 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
   steps TEXT NOT NULL,
   started_at TEXT NOT NULL,
   ended_at TEXT
+);
+CREATE TABLE IF NOT EXISTS members (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  token TEXT NOT NULL UNIQUE,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id TEXT PRIMARY KEY,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT,
+  detail TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS budgets (
+  repo TEXT PRIMARY KEY,
+  monthly_usd REAL NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_prs (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  url TEXT NOT NULL,
+  created_at TEXT NOT NULL
 );
 `;
 
@@ -407,6 +440,174 @@ export class Store {
       .all(workflowId) as Row[];
     return rows.map(mapWorkflowRun);
   }
+
+  // ---------- members ----------
+  createMember(input: { name: string; role?: "admin" | "member"; token?: string }): Member {
+    const id = randomUUID();
+    const token = input.token ?? randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO members (id, name, role, token, active, created_at) VALUES (?, ?, ?, ?, 1, ?)"
+      )
+      .run(id, input.name, input.role ?? "member", token, now());
+    return this.getMember(id)!;
+  }
+
+  getMember(id: string): Member | null {
+    const row = this.db.prepare("SELECT * FROM members WHERE id = ?").get(id) as Row | undefined;
+    return row ? mapMember(row) : null;
+  }
+
+  listMembers(): Member[] {
+    const rows = this.db.prepare("SELECT * FROM members ORDER BY created_at ASC").all() as Row[];
+    return rows.map(mapMember);
+  }
+
+  findMemberByToken(token: string): Member | null {
+    const row = this.db.prepare("SELECT * FROM members WHERE token = ?").get(token) as
+      | Row
+      | undefined;
+    return row ? mapMember(row) : null;
+  }
+
+  setMemberActive(id: string, active: boolean): Member | null {
+    this.db.prepare("UPDATE members SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
+    return this.getMember(id);
+  }
+
+  // ---------- audit ----------
+  addAudit(input: { actor: string; action: string; target?: string | null; detail?: string | null }): AuditEntry {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO audit_log (id, actor, action, target, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      )
+      .run(id, input.actor, input.action, input.target ?? null, input.detail ?? null, now());
+    const row = this.db.prepare("SELECT * FROM audit_log WHERE id = ?").get(id) as Row;
+    return mapAudit(row);
+  }
+
+  listAudit(limit = 100): AuditEntry[] {
+    const rows = this.db
+      .prepare("SELECT * FROM audit_log ORDER BY created_at DESC, rowid DESC LIMIT ?")
+      .all(Math.max(1, Math.min(1000, Math.floor(limit)))) as Row[];
+    return rows.map(mapAudit);
+  }
+
+  // ---------- budgets / usage reports ----------
+  upsertBudget(repo: string, monthlyUsd: number): Budget {
+    this.db
+      .prepare(
+        "INSERT INTO budgets (repo, monthly_usd, updated_at) VALUES (?, ?, ?) ON CONFLICT(repo) DO UPDATE SET monthly_usd = excluded.monthly_usd, updated_at = excluded.updated_at"
+      )
+      .run(repo, monthlyUsd, now());
+    return this.getBudget(repo)!;
+  }
+
+  getBudget(repo: string): Budget | null {
+    const row = this.db.prepare("SELECT * FROM budgets WHERE repo = ?").get(repo) as Row | undefined;
+    return row ? mapBudget(row) : null;
+  }
+
+  listBudgets(): Budget[] {
+    const rows = this.db.prepare("SELECT * FROM budgets ORDER BY repo ASC").all() as Row[];
+    return rows.map(mapBudget);
+  }
+
+  /** Spend in the current UTC calendar month; pass a repo to scope it. */
+  monthlySpend(repo?: string | null): number {
+    const start = new Date();
+    start.setUTCDate(1);
+    start.setUTCHours(0, 0, 0, 0);
+    const since = start.toISOString();
+    if (repo) {
+      const row = this.db
+        .prepare(
+          "SELECT COALESCE(SUM(u.cost_usd), 0) AS cost FROM usage u JOIN tasks t ON t.id = u.task_id WHERE u.created_at >= ? AND t.repo = ?"
+        )
+        .get(since, repo) as Row;
+      return Number(row.cost ?? 0);
+    }
+    const row = this.db
+      .prepare("SELECT COALESCE(SUM(cost_usd), 0) AS cost FROM usage WHERE created_at >= ?")
+      .get(since) as Row;
+    return Number(row.cost ?? 0);
+  }
+
+  usageReport(days = 30): UsageReport {
+    const safeDays = Math.max(1, Math.min(365, Math.floor(days)));
+    const since = new Date(Date.now() - safeDays * 86_400_000).toISOString();
+
+    const byDay = (
+      this.db
+        .prepare(
+          "SELECT substr(created_at, 1, 10) AS day, SUM(cost_usd) AS cost, SUM(input_tokens) AS inp, SUM(output_tokens) AS outp FROM usage WHERE created_at >= ? GROUP BY day ORDER BY day ASC"
+        )
+        .all(since) as Row[]
+    ).map((row) => ({
+      day: String(row.day),
+      costUsd: Number(row.cost ?? 0),
+      inputTokens: Number(row.inp ?? 0),
+      outputTokens: Number(row.outp ?? 0)
+    }));
+
+    const byRepo = (
+      this.db
+        .prepare(
+          "SELECT COALESCE(t.repo, '(none)') AS repo, SUM(u.cost_usd) AS cost, SUM(u.input_tokens) AS inp, SUM(u.output_tokens) AS outp FROM usage u LEFT JOIN tasks t ON t.id = u.task_id WHERE u.created_at >= ? GROUP BY repo ORDER BY cost DESC"
+        )
+        .all(since) as Row[]
+    ).map((row) => ({
+      repo: String(row.repo),
+      costUsd: Number(row.cost ?? 0),
+      inputTokens: Number(row.inp ?? 0),
+      outputTokens: Number(row.outp ?? 0)
+    }));
+
+    const byModel = (
+      this.db
+        .prepare(
+          "SELECT model, SUM(cost_usd) AS cost, SUM(input_tokens) AS inp, SUM(output_tokens) AS outp FROM usage WHERE created_at >= ? GROUP BY model ORDER BY cost DESC"
+        )
+        .all(since) as Row[]
+    ).map((row) => ({
+      model: String(row.model),
+      costUsd: Number(row.cost ?? 0),
+      inputTokens: Number(row.inp ?? 0),
+      outputTokens: Number(row.outp ?? 0)
+    }));
+
+    return {
+      since,
+      total: {
+        costUsd: byModel.reduce((sum, row) => sum + row.costUsd, 0),
+        inputTokens: byModel.reduce((sum, row) => sum + row.inputTokens, 0),
+        outputTokens: byModel.reduce((sum, row) => sum + row.outputTokens, 0)
+      },
+      byDay,
+      byRepo,
+      byModel
+    };
+  }
+
+  // ---------- pull requests ----------
+  saveTaskPr(input: { taskId: string; branch: string; url: string }): PullRequestRecord {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO task_prs (id, task_id, branch, url, created_at) VALUES (?, ?, ?, ?, ?)"
+      )
+      .run(id, input.taskId, input.branch, input.url, now());
+    const row = this.db.prepare("SELECT * FROM task_prs WHERE id = ?").get(id) as Row;
+    return mapTaskPr(row);
+  }
+
+  listTaskPrs(taskId: string): PullRequestRecord[] {
+    const rows = this.db
+      .prepare("SELECT * FROM task_prs WHERE task_id = ? ORDER BY created_at ASC")
+      .all(taskId) as Row[];
+    return rows.map(mapTaskPr);
+  }
 }
 
 function mapTask(row: Row): Task {
@@ -490,5 +691,45 @@ function mapWorkflowRun(row: Row): WorkflowRun {
     steps: JSON.parse(String(row.steps)) as WorkflowStepResult[],
     startedAt: String(row.started_at),
     endedAt: (row.ended_at as string | null) ?? null
+  };
+}
+
+function mapMember(row: Row): Member {
+  return {
+    id: String(row.id),
+    name: String(row.name),
+    role: row.role === "admin" ? "admin" : "member",
+    token: String(row.token),
+    active: Number(row.active) === 1,
+    createdAt: String(row.created_at)
+  };
+}
+
+function mapAudit(row: Row): AuditEntry {
+  return {
+    id: String(row.id),
+    actor: String(row.actor),
+    action: String(row.action),
+    target: (row.target as string | null) ?? null,
+    detail: (row.detail as string | null) ?? null,
+    createdAt: String(row.created_at)
+  };
+}
+
+function mapBudget(row: Row): Budget {
+  return {
+    repo: String(row.repo),
+    monthlyUsd: Number(row.monthly_usd),
+    updatedAt: String(row.updated_at)
+  };
+}
+
+function mapTaskPr(row: Row): PullRequestRecord {
+  return {
+    id: String(row.id),
+    taskId: String(row.task_id),
+    branch: String(row.branch),
+    url: String(row.url),
+    createdAt: String(row.created_at)
   };
 }

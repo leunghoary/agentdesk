@@ -21,12 +21,22 @@ export interface Stats {
   counts: Record<string, number>;
   pendingReviews: number;
   costUsd: number;
+  monthlySpendUsd?: number;
+}
+
+function tokenHeader(): Record<string, string> {
+  try {
+    const token = localStorage.getItem("agentdesk_token");
+    return token ? { "x-agentdesk-token": token } : {};
+  } catch {
+    return {};
+  }
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) }
+    headers: { "content-type": "application/json", ...tokenHeader(), ...(init?.headers ?? {}) }
   });
   if (!response.ok) throw new Error(await response.text());
   return (await response.json()) as T;

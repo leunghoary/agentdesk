@@ -5,6 +5,7 @@ import { buildApp } from "./routes.js";
 export * from "./adapters.js";
 export * from "./db.js";
 export * from "./handoff.js";
+export * from "./pr.js";
 export * from "./routes.js";
 export * from "./scheduler.js";
 export * from "./state.js";

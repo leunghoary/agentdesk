@@ -36,6 +36,17 @@ export default function App() {
   const [workflowId, setWorkflowId] = useState<string | null>(null);
   const [workflowResult, setWorkflowResult] = useState<string>("");
   const [error, setError] = useState<string>("");
+  const [tokenInput, setTokenInput] = useState("");
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlToken = params.get("token");
+    if (!urlToken) return;
+    localStorage.setItem("agentdesk_token", urlToken);
+    params.delete("token");
+    const query = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -90,10 +101,36 @@ export default function App() {
             <span>Est. cost</span>
             <strong>${(stats?.costUsd ?? 0).toFixed(4)}</strong>
           </div>
+          <div className="stat">
+            <span>This month</span>
+            <strong>${(stats?.monthlySpendUsd ?? 0).toFixed(4)}</strong>
+          </div>
         </div>
       </header>
 
-      {error && <div className="error">{error}</div>}
+      {error && (
+        <div className="error">
+          {error}
+          {error.includes("unauthorized") && (
+            <>
+              {" "}
+              <input
+                value={tokenInput}
+                onChange={(event) => setTokenInput(event.target.value)}
+                placeholder="Paste member token"
+              />
+              <button
+                onClick={() => {
+                  localStorage.setItem("agentdesk_token", tokenInput.trim());
+                  window.location.reload();
+                }}
+              >
+                Save token
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       <section className="new-task">
         <input

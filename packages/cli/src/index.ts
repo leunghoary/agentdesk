@@ -14,19 +14,33 @@ Usage:
   agentdesk task add <title> [--repo <path>] [--adapter mock|claude|codex] [--desc <text>]
   agentdesk task run <task-id>
   agentdesk task show <task-id>
+  agentdesk task pr <task-id>
   agentdesk review approve <task-id> [--comment <text>]
   agentdesk review reject <task-id> [--comment <text>]
   agentdesk review list
   agentdesk workflow list
   agentdesk workflow add <yaml-file>
   agentdesk workflow run <workflow-id> [--cwd <path>]
+  agentdesk member list | add <name> [--role admin|member] | disable <member-id>
+  agentdesk audit list [--limit 50]
+  agentdesk budget list | set <repo|*> <monthlyUsd>
+  agentdesk usage report [--days 30]
+
+Environment:
+  AGENTDESK_URL    server url (default http://127.0.0.1:4317)
+  AGENTDESK_TOKEN  member token when the server runs with AGENTDESK_AUTH=1
 `);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = process.env.AGENTDESK_TOKEN;
   const response = await fetch(`${BASE_URL}${path}`, {
     ...init,
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) }
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { "x-agentdesk-token": token } : {}),
+      ...(init?.headers ?? {})
+    }
   });
   const text = await response.text();
   const data = text ? (JSON.parse(text) as T) : ({} as T);
@@ -69,9 +83,17 @@ async function main(): Promise<void> {
       }
     });
     const port = Number(values.port);
-    const { app } = await buildApp({ dbPath: values.db, serveWeb: true, logger: false });
+    const { app, bootstrapToken } = await buildApp({
+      dbPath: values.db,
+      serveWeb: true,
+      logger: false
+    });
     await app.listen({ port, host: "127.0.0.1" });
     console.log(`AgentDesk running at http://127.0.0.1:${port}`);
+    if (bootstrapToken) {
+      console.log(`Auth enabled. Admin token: ${bootstrapToken}`);
+      console.log("Use it as AGENTDESK_TOKEN for the CLI, or open the web UI and paste it there.");
+    }
     return;
   }
 
@@ -133,6 +155,16 @@ async function main(): Promise<void> {
       if (!id) throw new Error("task id is required");
       const detail = await request<Record<string, unknown>>(`/api/tasks/${id}`);
       console.log(JSON.stringify(detail, null, 2));
+      return;
+    }
+    if (sub === "pr") {
+      const id = args[0];
+      if (!id) throw new Error("task id is required");
+      const result = await request<{ pr: Record<string, unknown> }>(`/api/tasks/${id}/pr`, {
+        method: "POST",
+        body: "{}"
+      });
+      console.log(`opened PR ${result.pr.url} (${result.pr.branch})`);
       return;
     }
     help();
@@ -208,6 +240,113 @@ async function main(): Promise<void> {
         body: JSON.stringify({ cwd: values.cwd })
       });
       console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    help();
+    return;
+  }
+
+  if (command === "member") {
+    const [sub, ...args] = rest;
+    if (sub === "list") {
+      const { members } = await request<{ members: Array<Record<string, unknown>> }>(
+        "/api/members"
+      );
+      printTable(
+        members.map((member) => ({
+          id: String(member.id).slice(0, 8),
+          name: member.name,
+          role: member.role,
+          active: member.active,
+          token: member.token
+        }))
+      );
+      return;
+    }
+    if (sub === "add") {
+      const { values, positionals } = parseArgs({
+        args,
+        allowPositionals: true,
+        options: { role: { type: "string", default: "member" } }
+      });
+      const name = positionals.join(" ").trim();
+      if (!name) throw new Error("member name is required");
+      const member = await request<Record<string, unknown>>("/api/members", {
+        method: "POST",
+        body: JSON.stringify({ name, role: values.role })
+      });
+      console.log(`created member ${member.id} (${member.role})`);
+      console.log(`token: ${member.token}`);
+      return;
+    }
+    if (sub === "disable") {
+      const id = args[0];
+      if (!id) throw new Error("member id is required");
+      await request(`/api/members/${id}/disable`, { method: "POST", body: "{}" });
+      console.log(`disabled member ${id}`);
+      return;
+    }
+    help();
+    return;
+  }
+
+  if (command === "audit") {
+    const [sub, ...args] = rest;
+    if (sub === "list") {
+      const { values } = parseArgs({ args, options: { limit: { type: "string", default: "50" } } });
+      const { entries } = await request<{ entries: Array<Record<string, unknown>> }>(
+        `/api/audit?limit=${encodeURIComponent(values.limit)}`
+      );
+      printTable(
+        entries.map((entry) => ({
+          time: String(entry.createdAt).slice(0, 19),
+          actor: entry.actor,
+          action: entry.action,
+          target: String(entry.target ?? "").slice(0, 12),
+          detail: String(entry.detail ?? "").slice(0, 40)
+        }))
+      );
+      return;
+    }
+    help();
+    return;
+  }
+
+  if (command === "budget") {
+    const [sub, ...args] = rest;
+    if (sub === "list") {
+      const { budgets } = await request<{ budgets: Array<Record<string, unknown>> }>("/api/budgets");
+      printTable(
+        budgets.map((budget) => ({
+          repo: budget.repo,
+          monthlyUsd: budget.monthlyUsd,
+          spentUsd: budget.spentUsd
+        }))
+      );
+      return;
+    }
+    if (sub === "set") {
+      const [repo, amount] = args;
+      if (!repo || amount === undefined) throw new Error("usage: agentdesk budget set <repo|*> <monthlyUsd>");
+      const result = await request<Record<string, unknown>>("/api/budgets", {
+        method: "PUT",
+        body: JSON.stringify({ repo, monthlyUsd: Number(amount) })
+      });
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    help();
+    return;
+  }
+
+  if (command === "usage") {
+    const [sub, ...args] = rest;
+    if (sub === "report") {
+      const { values } = parseArgs({ args, options: { days: { type: "string", default: "30" } } });
+      const report = await request<Record<string, unknown>>(
+        `/api/usage/report?days=${encodeURIComponent(values.days)}`
+      );
+      console.log(JSON.stringify(report, null, 2));
       return;
     }
     help();

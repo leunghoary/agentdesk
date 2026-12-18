@@ -77,7 +77,7 @@ function defaultCliConfig(kind: "claude" | "codex"): CliAdapterConfig {
     ? (JSON.parse(argsRaw) as string[])
     : kind === "claude"
       ? ["-p", "{prompt}"]
-      : ["exec", "{prompt}"];
+      : ["exec", "--json", "{prompt}"];
   const timeoutMs = Number(process.env.AGENTDESK_ADAPTER_TIMEOUT_MS ?? 10 * 60_000);
   return { command, args, timeoutMs };
 }
@@ -96,7 +96,8 @@ export class CliAdapter implements AgentAdapter {
         arg === "{prompt}" ? ctx.prompt : arg.replace("{prompt}", ctx.prompt)
       );
       const usesPlaceholder = this.config.args.some((arg) => arg.includes("{prompt}"));
-      let output = "";
+      let stdout = "";
+      let stderr = "";
       let child;
       try {
         child = spawn(this.config.command, args, {
@@ -120,18 +121,32 @@ export class CliAdapter implements AgentAdapter {
       let trailing = "";
       const append = (chunk: Buffer) => {
         const text = chunk.toString("utf8");
-        output += text;
+        stdout += text;
         ctx.onOutput?.(text);
       };
       child.stdout.on("data", append);
-      child.stderr.on("data", append);
+      child.stderr.on("data", (chunk: Buffer) => {
+        const text = chunk.toString("utf8");
+        stderr += text;
+        ctx.onOutput?.(text);
+      });
       child.on("error", (error) => {
         trailing = `spawn error: ${error.message}`;
       });
       child.on("close", (code) => {
         clearTimeout(timer);
-        if (trailing) output += `\n${trailing}\n`;
-        resolve({ exitCode: code ?? 1, output, usage: extractUsage(output) });
+        const exitCode = code ?? 1;
+        const parsed = parseAgentJsonl(stdout);
+        let output = parsed ? parsed.text : stdout;
+        if (exitCode !== 0) {
+          // Keep stderr only for failures so warnings do not pollute handoff notes.
+          if (trailing) output += `\n${trailing}`;
+          if (stderr.trim()) output += (output ? "\n" : "") + stderr.trim();
+        } else if (!output.trim() && stderr.trim()) {
+          output = stderr.trim();
+        }
+        const usage = parsed?.usage ?? extractUsage(stdout) ?? extractUsage(output);
+        resolve({ exitCode, output, usage });
       });
 
       if (!usesPlaceholder) {
@@ -140,6 +155,55 @@ export class CliAdapter implements AgentAdapter {
       child.stdin.end();
     });
   }
+}
+
+/**
+ * Parses the JSONL event stream printed by `codex exec --json` (and similar CLIs):
+ * collects agent messages as the readable output and token usage from the final event.
+ */
+export function parseAgentJsonl(output: string): { text: string; usage?: AdapterUsage } | null {
+  let sawEvent = false;
+  const texts: string[] = [];
+  let usage: AdapterUsage | undefined;
+  for (const line of output.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(trimmed) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const type = typeof obj.type === "string" ? obj.type : "";
+    if (type === "item.completed") {
+      sawEvent = true;
+      const item = obj.item as Record<string, unknown> | undefined;
+      if (item && item.type === "agent_message" && typeof item.text === "string") {
+        texts.push(item.text);
+      } else if (
+        item &&
+        item.type === "error" &&
+        item.severity === "error" &&
+        typeof item.message === "string"
+      ) {
+        texts.push(item.message);
+      }
+    } else if (type === "turn.completed") {
+      sawEvent = true;
+      const raw = obj.usage as Record<string, unknown> | undefined;
+      if (raw) {
+        usage = {
+          model: process.env.AGENTDESK_CODEX_MODEL ?? "codex",
+          inputTokens: Number(raw.input_tokens ?? 0),
+          outputTokens: Number(raw.output_tokens ?? 0)
+        };
+      }
+    } else if (type === "thread.started" || type === "turn.started") {
+      sawEvent = true;
+    }
+  }
+  if (!sawEvent) return null;
+  return { text: texts.join("\n"), usage };
 }
 
 /** Best-effort extraction of token usage from JSON lines printed by a CLI. */
