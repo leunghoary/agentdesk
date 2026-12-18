@@ -185,7 +185,16 @@ export default function App() {
                         </button>
                         <button
                           className="danger"
-                          onClick={() => void act(() => reviewTask(task.id, "reject", "changes requested"))}
+                          onClick={() => {
+                            const comment = window.prompt(
+                              "打回原因 / 补充信息（会带给 AI 重跑）",
+                              ""
+                            );
+                            if (comment === null) return;
+                            void act(() =>
+                              reviewTask(task.id, "reject", comment.trim() || "changes requested")
+                            );
+                          }}
                         >
                           Reject & rerun
                         </button>

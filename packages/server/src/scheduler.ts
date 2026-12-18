@@ -5,6 +5,44 @@ import type { AgentAdapter } from "./adapters.js";
 import type { Store } from "./db.js";
 import { generateHandoff } from "./handoff.js";
 import { assertTransition, shouldRetry } from "./state.js";
+import type { HandoffSummary, Task } from "./types.js";
+
+function formatHandoffSummary(summary: HandoffSummary): string {
+  const lines: string[] = [];
+  if (summary.done.length) lines.push(`Done: ${summary.done.join("; ")}`);
+  if (summary.open.length) lines.push(`Open: ${summary.open.join("; ")}`);
+  if (summary.next.length) lines.push(`Next: ${summary.next.join("; ")}`);
+  if (summary.files.length) lines.push(`Files: ${summary.files.join(", ")}`);
+  return lines.join("\n");
+}
+
+/**
+ * Prompt for the next run of a task.
+ * - A rerun after a rejection carries the previous handoff summary and the reviewer comment,
+ *   so "reject & rerun" can actually answer follow-up questions (e.g. "我在上海").
+ * - A retry after a failure carries the tail of the failed output.
+ */
+export function buildRunPrompt(store: Store, task: Task): string {
+  const base = task.description?.trim() || `Complete the task: ${task.title}`;
+  const parts = [base];
+
+  const reviews = store.listReviews().filter((review) => review.taskId === task.id);
+  const lastRejected = reviews.find((review) => review.status === "rejected");
+  const handoff = store.latestHandoff(task.id);
+  const sessions = store.listSessions(task.id);
+  const lastSession = sessions[sessions.length - 1];
+
+  if (lastRejected && handoff) {
+    parts.push(`Previous session handoff:\n${formatHandoffSummary(handoff.summary)}`);
+  }
+  if (lastRejected?.comment) {
+    parts.push(`Reviewer feedback: ${lastRejected.comment}`);
+  }
+  if (lastSession && lastSession.status === "failed" && lastSession.output) {
+    parts.push(`Previous attempt failed with output:\n${lastSession.output.slice(-1500)}`);
+  }
+  return parts.join("\n\n");
+}
 
 export interface SchedulerOptions {
   maxConcurrency?: number;
@@ -80,7 +118,7 @@ export class Scheduler {
     }
 
     const cwd = this.prepareWorkingDir(taskId, task.repo);
-    const prompt = task.description?.trim() || `Complete the task: ${task.title}`;
+    const prompt = buildRunPrompt(this.store, task);
     const session = this.store.createSession({ taskId, adapter: adapter.name, prompt });
     let result;
     try {

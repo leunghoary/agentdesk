@@ -8,7 +8,7 @@ AgentDesk does **not** try to be another coding agent. It is the operations laye
 
 - **Task board** — queued / running / waiting review / done / failed, with retries.
 - **Handoff summaries** — when a session finishes, a structured note (goal, done, open, next, files) is generated and stored so the next session (or a teammate) can continue.
-- **Review queue** — agents never merge on their own. A finished run becomes `waiting_review`; a human approves, or rejects and the task is re-queued automatically.
+- **Review queue** — agents never merge on their own. A finished run becomes `waiting_review`; a human approves, or rejects with a comment and the task is re-queued automatically. The reviewer comment and the previous handoff summary (plus the last failed output on retries) are passed into the next prompt, so an agent that asked a follow-up question ("你在哪个城市？") can be answered with Reject & rerun ("我在上海").
 - **Cost tracking** — token usage per task/session with configurable price table and estimated USD cost.
 - **YAML workflows** — run a multi-step routine (e.g. tests then build) locally and store the results.
 - **Worktree isolation** — when a task points at a git repo, each run gets its own `git worktree`, so parallel agents do not stomp on each other's files.
